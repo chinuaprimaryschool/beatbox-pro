@@ -3994,4 +3994,55 @@ if(location.hash=='#video-instruments')open();
  render();
 })();
 </script>
+
+<script>
+/* Enter-toggle live MIDI note capture for Beatbox Pro */
+(()=>{
+ const DW=window.DAW;
+ if(!DW||!DW.S||!DW.kb)return;
+ const S=DW.S,KB=DW.kb;
+ let active=false,start=0,pattern=null,open=new Map(),captured=0;
+ const status=document.createElement('div');
+ status.id='bbp-enter-capture-status';
+ status.textContent='● NOTE CAPTURE OFF';
+ Object.assign(status.style,{position:'fixed',right:'12px',bottom:'12px',zIndex:'99999',padding:'8px 12px',borderRadius:'20px',font:'bold 12px system-ui',background:'#222',color:'#aaa',border:'1px solid #555',boxShadow:'0 3px 12px #0008'});
+ document.body.appendChild(status);
+ function setStatus(){status.textContent=active?'● NOTE CAPTURE ON · Enter to stop':'● NOTE CAPTURE OFF · Enter to start';status.style.color=active?'#39ff88':'#aaa';status.style.borderColor=active?'#39ff88':'#555';}
+ function pat(){return S.pats.find(p=>p.id===S.cur)||S.pats[0]}
+ function begin(){
+   pattern=pat();if(!pattern){if(typeof toast==='function')toast('Create or select a Piano Roll pattern first');return}
+   active=true;start=performance.now();open.clear();captured=0;setStatus();
+   if(typeof toast==='function')toast('Note capture ON — play notes, press Enter again to stop');
+ }
+ function finish(){
+   if(!active)return;
+   const now=performance.now();
+   open.forEach((v,k)=>store(v,now));open.clear();active=false;
+   if(pattern&&captured){if(typeof DW.dirty==='function')DW.dirty(pattern);if(typeof DW.commit==='function')DW.commit();if(typeof DW.ui?.render==='function')DW.ui.render();if(typeof DW.saveFile==='function')DW.saveFile();}
+   setStatus();if(typeof toast==='function')toast(captured?'Captured '+captured+' notes in Piano Roll':'No notes captured');
+ }
+ function store(v,end){
+   if(!pattern)return;
+   const sd=60/(Number(document.querySelector('#cr-bpm')?.value)||Number(document.querySelector('#bpm')?.value)||100)/4;
+   const beats=Math.max(0,(v.t-start)/60000/(60/(Number(document.querySelector('#bpm')?.value)||100))*4);
+   const dur=Math.max(.12,(end-v.t)/60000/(60/(Number(document.querySelector('#bpm')?.value)||100))*4);
+   const a=pattern.notes[v.ch]||(pattern.notes[v.ch]=[]);
+   a.push({s:beats,p:v.m,l:dur,v:v.vel==null?.8:v.vel});
+   captured++;
+ }
+ const oldOn=KB.noteOn,oldOff=KB.noteOff;
+ KB.noteOn=function(m,vel,ch){
+   const h=oldOn.apply(this,arguments);
+   if(active&&h){const key=h;open.set(key,{m,vel,ch:ch&&ch.id!=null?ch.id:0,t:performance.now()});}
+   return h;
+ };
+ KB.noteOff=function(h){
+   if(active&&h&&open.has(h)){const v=open.get(h);open.delete(h);store(v,performance.now());}
+   return oldOff.apply(this,arguments);
+ };
+ DW.toggleRec=function(){if(active)finish();else begin();};
+ setStatus();
+})();
+</script>
+
 </body></html>
