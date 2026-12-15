@@ -3993,6 +3993,67 @@ if(location.hash=='#video-instruments')open();
  document.addEventListener('click',e=>{if(e.target.closest('[data-tab="showplaylist"]'))setTimeout(render,50)});
  render();
 })();
+/* Beatbox Pro navigation back buttons + Show Playlist transport/history */
+(()=>{
+ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+ let current=()=>document.querySelector('section.on')?.id||'home';
+ const history=[];let last=current();
+ function addBackButtons(){
+  $$('section').forEach(sec=>{if(sec.querySelector(':scope > .bbp-back-row'))return;
+   const row=document.createElement('div');row.className='row bbp-back-row';row.style.cssText='justify-content:flex-start;margin:4px 0 8px';
+   row.innerHTML='<button type="button" class="bbp-back">← Back</button><span class="mut" style="font-size:12px;align-self:center">Return to previous section</span>';
+   sec.insertBefore(row,sec.firstChild);
+  });
+ }
+ addBackButtons();
+ const obs=new MutationObserver(addBackButtons);obs.observe(document.querySelector('main')||document.body,{childList:true,subtree:true});
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('.bbp-back');
+  if(b){e.preventDefault();e.stopPropagation();const dest=history.pop()||'home';if(typeof window.go==='function')window.go(dest);else{ $$('#main section,main section').forEach(s=>s.classList.toggle('on',s.id===dest));}last=dest;return;}
+  const nav=e.target.closest('[data-tab],[data-go]');if(nav){const dest=nav.dataset.tab||nav.dataset.go,from=current();if(dest&&dest!==from){history.push(from);if(history.length>60)history.shift();last=dest;}}
+ },true);
+ // Show Playlist toolbar and action handlers
+ const host=$('#spl-content'),toolbar=$('#showplaylist .bbp-spl-tools');
+ if(!toolbar&&$('#showplaylist .card')){
+  const bar=document.createElement('div');bar.className='card row bbp-spl-tools';bar.innerHTML='<button class="pri" id="spl-play">▶ Play</button><button id="spl-pause">Ⅱ Pause</button><button id="spl-stop">■ Stop</button><button id="spl-restore">↶ Restore</button><button id="spl-delete">🗑 Delete selected</button><button id="spl-undo">↩ Undo</button><button id="spl-redo">↪ Redo</button><span class="mut" id="spl-selected-label">Select a saved item below</span>';
+  $('#showplaylist .card').after(bar);
+ }
+ let selected=null,deleted=[],undo=[],redo=[],paused=false;
+ const snapshot=()=>({selected,deleted:deleted.slice()});
+ function pushUndo(){undo.push(snapshot());if(undo.length>50)undo.shift();redo=[];}
+ function restoreSnap(s){selected=s.selected;deleted=s.deleted.slice();renderSelection();}
+ function renderSelection(){if(host)host.querySelectorAll('[data-spl-item]').forEach(c=>c.style.outline=c.dataset.splItem===String(selected)?'2px solid var(--g)':'');const lab=$('#spl-selected-label');if(lab)lab.textContent=selected?'Selected project '+selected:'Select a saved project below';}
+ async function getAll(){return (await tx('readonly',s=>s.getAll())).sort((a,b)=>(b.upd||0)-(a.upd||0));}
+ async function loadProject(id){const p=await tx('readonly',s=>s.get(+id));if(!p)return toast('Project not found');init();stopT();pid=p.id;pname=p.name;$('#pn').value=p.name;bpm=p.bpm;$('#bpm').value=bpm;if(p.rack){localStorage.setItem('bbp_rack_v1',p.rack);if(window.RACK)window.RACK.load(p.rack)}if(p.rackBpm)localStorage.setItem('bbp_rack_bpm',p.rackBpm);if(p.daw){localStorage.setItem('bbp_daw_v1',p.daw);try{if(window.DAW)window.DAW.loadJ(p.daw,true)}catch(e){}}Object.assign(M,p.M||{});pat=p.pat||pat;songLen=p.songLen||0;tracks=(p.tracks||[]).map(t=>{const b=ctx.createBuffer(t.ch.length,t.ch[0].length,t.sr);t.ch.forEach((c,i)=>b.copyToChannel(c,i));return{...t,buf:b,pk:0}});uid=Math.max(1,...tracks.map(t=>t.id+1));seqUI();renderAll();go('studio');toast('Opened '+p.name);}
+ async function refreshSelection(){renderSelection();}
+ if(host){
+  host.addEventListener('click',e=>{const card=e.target.closest('[data-spl-item]');if(card&&!e.target.closest('button')){selected=card.dataset.splItem;renderSelection();}});
+ }
+ document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  try{
+   if(b.id==='spl-play'){if(!selected)return toast('Select a project first');await loadProject(selected);play();paused=false;}
+   if(b.id==='spl-pause'){if(typeof ctx!=='undefined'&&ctx){if(ctx.state==='running'){await ctx.suspend();paused=true;toast('Playback paused')}else if(ctx.state==='suspended'){await ctx.resume();paused=false;toast('Playback resumed')}}else toast('Nothing is playing')}
+   if(b.id==='spl-stop'){if(typeof R!=='undefined'&&R)R.stop();else if(typeof stopT==='function')stopT();if(typeof ctx!=='undefined'&&ctx&&ctx.state==='suspended')await ctx.resume();paused=false;toast('Playback stopped')}
+   if(b.id==='spl-delete'){if(!selected)return toast('Select a project first');const p=await tx('readonly',s=>s.get(+selected));if(!p)return toast('Project not found');pushUndo();deleted.push(p);await tx('readwrite',s=>s.delete(+selected));selected=null;await render();renderSelection();toast('Project deleted. Use Restore to bring it back.')}
+   if(b.id==='spl-restore'){if(!deleted.length)return toast('Nothing to restore');pushUndo();const p=deleted.pop();await tx('readwrite',s=>s.put(p));selected=String(p.id);await render();renderSelection();toast('Restored '+p.name)}
+   if(b.id==='spl-undo'){if(!undo.length)return toast('Nothing to undo');redo.push(snapshot());const s=undo.pop();await syncDeleted(s.deleted);restoreSnap(s);await render();toast('Undo complete')}
+   if(b.id==='spl-redo'){if(!redo.length)return toast('Nothing to redo');undo.push(snapshot());const s=redo.pop();await syncDeleted(s.deleted);restoreSnap(s);await render();toast('Redo complete')}
+  }catch(err){toast('Playlist action failed: '+(err.message||err))}
+ });
+ async function syncDeleted(target){const currentIds=new Set(deleted.map(p=>p.id)),targetIds=new Set(target.map(p=>p.id));for(const p of deleted)if(!targetIds.has(p.id))await tx('readwrite',s=>s.put(p));for(const p of target)if(!currentIds.has(p.id))await tx('readwrite',s=>s.delete(p.id));deleted=target.slice();}
+ // Add select controls and full actions to each project card as it is rendered.
+ const oldRender=window.render; // render is scoped in playlist module; delegated enhancement uses observer
+ if(host){const mo=new MutationObserver(()=>{
+  host.querySelectorAll('.card').forEach(c=>{const open=c.querySelector('[data-op]');if(!open||c.dataset.bbpActions)return;c.dataset.bbpActions='1';const id=open.dataset.op;c.dataset.splItem=id;c.style.cursor='pointer';
+   const actions=document.createElement('div');actions.className='row';actions.style.marginTop='6px';actions.innerHTML=`<button data-spl-select="${id}">Select</button><button data-spl-open="${id}">Open</button><button data-spl-play="${id}">▶ Play</button><button data-spl-pause="${id}">Ⅱ Pause</button><button data-spl-stop="${id}">■ Stop</button><button data-spl-delete="${id}">🗑 Delete</button>`;c.append(actions);
+  });
+ });mo.observe(host,{childList:true,subtree:true});
+ host.addEventListener('click',async e=>{const x=e.target.closest('[data-spl-select],[data-spl-open],[data-spl-play],[data-spl-pause],[data-spl-stop],[data-spl-delete]');if(!x)return;e.stopPropagation();const id=x.dataset.splSelect||x.dataset.splOpen||x.dataset.splPlay||x.dataset.splPause||x.dataset.splStop||x.dataset.splDelete;selected=id;renderSelection();if(x.dataset.splOpen)await loadProject(id);if(x.dataset.splPlay){await loadProject(id);play()}if(x.dataset.splPause){if(ctx?.state==='running')await ctx.suspend();else if(ctx?.state==='suspended')await ctx.resume()}if(x.dataset.splStop){if(R)R.stop();else stopT()}if(x.dataset.splDelete)$('#spl-delete')?.click();});
+ }
+ setTimeout(renderSelection,300);
+})();
+
 </script>
 
 <script>
@@ -4041,6 +4102,11 @@ if(location.hash=='#video-instruments')open();
    return oldOff.apply(this,arguments);
  };
  DW.toggleRec=function(){if(active)finish();else begin();};
+ // Keep the Enter capture control silent: toggling capture must not start the
+ // transport, run a count-in, trigger the metronome, or preview an instrument.
+ // Notes still sound normally when the user actually plays them.
+ const recBtn=document.getElementById('dw-rc');
+ if(recBtn){recBtn.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();DW.toggleRec();},true);}
  setStatus();
 })();
 </script>
