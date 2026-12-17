@@ -99,3 +99,12 @@ New sound group **Video Project** in ＋ Add channel and the Piano Roll browser,
 - In DAW Studio, press **Ctrl+S** in Channel Rack, Piano Roll or Playlist Arrangement to save the project JSON into that folder.
 - The **Save Project to Folder** button in Show Playlist also saves manually.
 - Folder access uses the browser folder permission. This feature requires a supported desktop browser (Chrome or Edge) on HTTPS; Android browsers generally do not expose direct C: drive access.
+
+## Import fix (Channel Rack)
+- Why MIDI did not open: the old import sent the file to the DAW Studio engine, not the Channel Rack, so no channels appeared. MIDI now imports straight into the rack: one channel per MIDI track (sound picked from the GM program), drums on drum channels, tempo and bar length applied, notes in the Piano Roll, clips in the Playlist.
+- Audio (wav, mp3, m4a, aac, ogg, flac…) becomes a sample channel with the wave editor. A clear message shows if a browser cannot decode a file.
+- Import panel at the top of the rack (button or drop files on the rack); every rack panel has a ＋ New button (new project, new channel, new Studio track, import).
+- 🔗 Rack ⇄ other tabs: send the rack to the Studio as a track, bring Studio tracks or the Melody tab into the rack.
+
+## Library (memory)
+📚 Library in the Channel Rack keeps every imported MIDI and audio file on the device (IndexedDB), plus rack presets, edited samples and Studio tracks you choose to keep. Open, download, share, rename, delete and search them at any time, even after closing the app.

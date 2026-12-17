@@ -3683,7 +3683,7 @@ draw();
 const Q=s=>document.querySelector(s),R=window.RACK,T=m=>{try{toast(m)}catch(e){}};if(!R||!Q('#pr'))return;
 const SMP=window.SMP={},UN={},idb=new Promise(r=>{try{const q=indexedDB.open('bbp_samples',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch(e){r(null)}});
 const put=async id=>{const d=await idb,s=SMP[id];if(!d||!s)return;const b=s.buf;try{d.transaction('s','readwrite').objectStore('s').put({sr:b.sampleRate,ch:[...Array(b.numberOfChannels).keys()].map(i=>b.getChannelData(i).slice()),name:s.name},id)}catch(e){}};
-const mk=(b,n,f)=>{const o=new AudioBuffer({length:n,numberOfChannels:b.numberOfChannels,sampleRate:b.sampleRate});for(let i=0;i<b.numberOfChannels;i++)o.copyToChannel(f(b.getChannelData(i),i),i);return o};
+window.SMPput=put;const mk=(b,n,f)=>{const o=new AudioBuffer({length:n,numberOfChannels:b.numberOfChannels,sampleRate:b.sampleRate});for(let i=0;i<b.numberOfChannels;i++)o.copyToChannel(f(b.getChannelData(i),i),i);return o};
 Q('#pr').insertAdjacentHTML('afterend',`<div class="card" id="sm" style="border-top:4px solid #ff2d55"><h3>🎙 Samples: upload &amp; edit waves</h3><p class="mut">Upload a recording (mp3, wav, m4a…). It becomes a channel in the rack that you can play from steps and the piano roll (the channel's tune changes its pitch). Pick the channel, then edit its wave here.</p>
 <div class="row"><button class="pri" id="sm-up">⬆ Upload recording</button><input type="file" id="sm-in" accept="audio/*" multiple hidden><button id="sm-settings" title="Audio editor settings">⚙ Settings</button><input type="file" id="sm-midi" accept=".mid,.midi,audio/midi" hidden><button id="sm-midi-up">⬆ Upload MIDI</button><span class="mut" id="sm-nm">No sample channel picked</span></div><div id="sm-menu" class="card" hidden style="margin:6px 0;padding:10px"><b>⚙ Audio editor settings</b><div class="row" style="margin-top:6px"><button id="sm-score">🎼 Convert to Score</button><button id="sm-dump">🎹 Dump to Piano Roll</button><button id="sm-menu-midi">＋ MIDI ADD</button></div><p class="mut">Convert the selected audio sample into approximate note data, then send those notes to the Piano Roll.</p></div>
 <div class="card" id="sm-import-panel" style="margin-top:8px;border:1px solid #28d7ff55;background:linear-gradient(135deg,#13253a,#241b3e)">
@@ -4261,5 +4261,110 @@ if(location.hash=='#video-instruments')open();
   }catch(err){say('Delete failed: '+(err.message||err))}
  });
 })();
+</script>
+<script>
+/* ===== Import to Channel Rack: MIDI -> piano roll + channels, audio -> sample channel; New Project/Track in every panel; links to other tabs ===== */
+(()=>{
+const Q=s=>document.querySelector(s),QA=s=>[...document.querySelectorAll(s)],T=m=>{try{toast(m)}catch(e){}},R=window.RACK;if(!R||!Q('#rack'))return;
+/* ---- MIDI parser (SMF 0/1) ---- */
+function parseMidi(buf){const u=new Uint8Array(buf),d=new DataView(buf);let i=-1;for(let k=0;k+4<=u.length;k++)if(u[k]==77&&u[k+1]==84&&u[k+2]==104&&u[k+3]==100){i=k;break}if(i<0)throw Error('This is not a MIDI file');
+ const hl=d.getUint32(i+4),ntr=d.getUint16(i+10),ppq=d.getUint16(i+12);if(ppq&0x8000)throw Error('SMPTE timing is not supported');let p=i+8+hl,tempo=0,last=0;const tracks=[];
+ while(p+8<=u.length){const id=String.fromCharCode(u[p],u[p+1],u[p+2],u[p+3]),L=d.getUint32(p+4);p+=8;const end=Math.min(u.length,p+L);if(id!='MTrk'){p=end;continue}
+  const vl=()=>{let v=0,b;do{b=u[p++];v=(v<<7)|(b&127)}while((b&128)&&p<end);return v};let tick=0,run=0,name='';const open={},prog={},notes=[];
+  const close=(c,n,t)=>{const o=open[c+':'+n];if(o){notes.push({c,n,t:o.t,d:Math.max(1,t-o.t),v:o.v});delete open[c+':'+n]}};
+  while(p<end){tick+=vl();let st=u[p];if(st<128)st=run;else p++;
+   if(st==255){const ty=u[p++],ln=vl();if(ty==81&&!tempo)tempo=(u[p]<<16)|(u[p+1]<<8)|u[p+2];if(ty==3)name=String.fromCharCode(...u.slice(p,p+ln));p+=ln}
+   else if(st==240||st==247){p+=vl()}
+   else{run=st;const c=st&15,k=st&240,a=u[p++],b=(k==192||k==208)?0:u[p++];if(k==144&&b>0){close(c,a,tick);open[c+':'+a]={t:tick,v:b}}else if(k==128||k==144)close(c,a,tick);else if(k==192)prog[c]=a}
+   last=Math.max(last,tick)}
+  Object.keys(open).forEach(k=>{const[c,n]=k.split(':').map(Number);close(c,n,tick)});tracks.push({name,notes,prog})}
+ return{ppq,tempo:tempo||500000,tracks,last}}
+const GM=[[7,'SRX Concert Grand'],[15,'Glockenspiel'],[23,'Vintage Organ'],[25,'Acoustic Gtr'],[28,'Clean Electric'],[29,'Overdrive Gtr'],[31,'Distortion Gtr'],[39,'Bass Guitar'],[41,'Violin'],[42,'Cello'],[45,'String Ensemble'],[46,'Harp'],[47,'Timpani'],[51,'String Ensemble'],[54,'Choir Ah'],[55,'Brass Section'],[56,'Trumpet'],[57,'Trombone'],[58,'Tuba'],[59,'Trumpet'],[63,'French Horn'],[67,'Alto Sax'],[69,'Oboe'],[71,'Clarinet'],[79,'Flute'],[87,'TRX Analog Lead'],[95,'TRX Ambient Pad'],[103,'TRX Sweep FX'],[111,'Sitar'],[119,'Steel Drum'],[127,'TRX Wave Seq']];
+const snd=(g,c,avg)=>{const pr=g.prog[c];if(pr==null)return avg<50?'Bass Guitar':'SRX Concert Grand';return(GM.find(x=>pr<=x[0])||GM[0])[1]};
+const DR={35:'FPC Kick',36:'FPC Kick',37:'FPC Rim',38:'FPC Snare',40:'FPC Snare',39:'Hand Clap',42:'Hat Closed 1',44:'Hat Pedal',46:'Hat Open 1',41:'FPC Tom Lo',43:'FPC Tom Lo',45:'FPC Tom Lo',47:'FPC Tom Hi',48:'FPC Tom Hi',50:'FPC Tom Hi',49:'Crash 1',57:'Crash 1',51:'Ride',59:'Ride',53:'Ride Bell',55:'Splash',52:'China'};
+async function importMidi(buf,fname){const m=parseMidi(buf),st=m.ppq/4,bars=Math.max(1,Math.ceil(m.last/(m.ppq*4))),len=bars<=8?16:32,max=8*len;
+ const bpm=Math.max(40,Math.min(240,Math.round(6e7/m.tempo)));R.snap();
+ const L=Q('#cr-l');if(L){L.value=String(len);L.dispatchEvent(new Event('change'))}const B=Q('#cr-bpm');if(B){B.value=bpm;['input','change'].forEach(e=>B.dispatchEvent(new Event(e)))}
+ const used=new Set();let nc=0,nn=0,first=null,cut=0;const chmap={};
+ const chan=(name)=>chmap[name]||(chmap[name]=(R.chs.find(c=>c.k==name&&c.__mid)||(()=>{const c=R.addCh(name);c.__mid=1;nc++;return c})()));
+ m.tracks.forEach(g=>{const by={};g.notes.forEach(n=>(by[n.c]=by[n.c]||[]).push(n));Object.entries(by).forEach(([ch,ns])=>{ch=+ch;
+  if(ch==9){ns.forEach(n=>{const nm=DR[n.n];if(!nm)return;const s=Math.round(n.t/st);if(s>=max){cut++;return}const p=Math.floor(s/len),c=chan(nm),a=R.pats[p][c.id]||(R.pats[p][c.id]=Array(64).fill(0));a[s%len]=n.v>100?3:n.v>70?2:1;used.add(p);nn++});return}
+  const avg=ns.reduce((a,n)=>a+n.n,0)/ns.length,name=snd(g,ch,avg),c=R.addCh(name);c.__mid=1;nc++;c.pr={};c.nt=c.nt||{};const base=R.IB[name]||60;if(!first)first=c;
+  ns.forEach(n=>{const s=Math.round(n.t/st);if(s>=max){cut++;return}const p=Math.floor(s/len),sp=s%len;(c.pr[p]=c.pr[p]||[]).push({s:sp,l:Math.max(1,Math.min(Math.round(n.d/st),len-sp)),m:n.n-base,v:Math.max(.2,n.v/127)});used.add(p);nn++})})});
+ if(window.ARR){ARR.clips=[...used].sort().map(p=>({id:800+p,t:0,b:p*len,p,mute:0}));try{localStorage.setItem('bbp_arr_v1',JSON.stringify(ARR))}catch(e){}}
+ const pt=Q('#cr-pt');if(pt){pt.value=0;pt.dispatchEvent(new Event('change'))}R.render();R.save();if(first)RK_pick(first.id);
+ return{nc,nn,bpm,bars,cut,len}}
+/* ---- audio -> sample channel ---- */
+async function importAudio(f){init();await ctx.resume();let buf;try{buf=await ctx.decodeAudioData((await f.arrayBuffer()).slice(0))}catch(e){throw Error('This browser cannot decode "'+f.name+'". Convert it to WAV or MP3 and try again.')}
+ const id='s'+Date.now().toString(36)+Math.floor(Math.random()*99),nm=f.name.replace(/\.[^.]+$/,'').slice(0,14);window.SMP[id]={buf,orig:buf,name:nm};window.SMPput&&await SMPput(id);const c=R.addCh('smp:'+id);c.n=nm;c.smp=id;R.render();RK_pick(c.id);return{nm,sec:buf.duration}}
+const log=t=>{const e=Q('#im-log');if(e)e.innerHTML=t};
+async function handle(files,fromLib){const out=[];for(const f of files){if(!fromLib&&window.LIB)try{await LIB.add(f)}catch(e){}const ext=(f.name.split('.').pop()||'').toLowerCase();try{
+  if(ext=='mid'||ext=='midi'||ext=='kar'){const r=await importMidi(await f.arrayBuffer(),f.name);out.push('✅ <b>'+f.name+'</b>: '+r.nn+' notes on '+r.nc+' channel'+(r.nc>1?'s':'')+', '+r.bars+' bar'+(r.bars>1?'s':'')+', '+r.bpm+' BPM'+(r.cut?' ('+r.cut+' notes after bar '+(8*r.len/16)+' were left out)':''));go('rack');setTimeout(()=>{const p=Q('#pr');p&&p.scrollIntoView({behavior:'smooth',block:'start'})},300);T('MIDI opened in the Channel Rack Piano Roll. Edit it there.')}
+  else if(/^(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm|mp4|weba)$/.test(ext)||(f.type||'').startsWith('audio')){const r=await importAudio(f);out.push('✅ <b>'+r.nm+'</b>: sample channel added ('+r.sec.toFixed(1)+' s). Edit its wave in the Samples panel.');go('rack');setTimeout(()=>{const p=Q('#sm');p&&p.scrollIntoView({behavior:'smooth',block:'start'})},300)}
+  else out.push('⚠️ <b>'+f.name+'</b>: not a MIDI or audio file')}catch(e){out.push('❌ <b>'+f.name+'</b>: '+(e.message||e))}}log(out.join('<br>'))}
+window.IMP={importMidi,importAudio,handle};const AC='.mid,.midi,.kar,audio/*,.wav,.mp3,.m4a,.aac,.ogg,.opus,.flac,.webm';
+Q('#rack').insertAdjacentHTML('afterbegin',`<div class="card" id="rk-im" style="border-top:4px solid #ff8a00"><h3>⬆ Import MIDI or audio</h3><p class="mut">MIDI opens in the Channel Rack Piano Roll (one channel per MIDI track, drums on drum channels, tempo applied). Audio becomes a sample channel you can edit. You can also drop files here.</p><div class="row" style="flex-wrap:wrap;gap:6px"><button class="pri" id="im-b">⬆ Import MIDI / audio</button><input type="file" id="im-in" multiple hidden accept="${AC}"></div><div id="im-log" class="mut" style="margin-top:6px"></div></div>`);
+Q('#im-b').onclick=()=>Q('#im-in').click();Q('#im-in').onchange=async e=>{const f=[...e.target.files];e.target.value='';await handle(f)};
+const rk=Q('#rack');['dragenter','dragover'].forEach(t=>rk.addEventListener(t,e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){e.preventDefault();Q('#rk-im').style.outline='2px dashed #ff8a00'}}));
+['dragleave','drop'].forEach(t=>rk.addEventListener(t,()=>Q('#rk-im').style.outline=''));rk.addEventListener('drop',e=>{if(e.dataTransfer&&e.dataTransfer.files.length){e.preventDefault();handle([...e.dataTransfer.files])}});
+/* the old Samples-card buttons now use the same importer */
+const old=Q('#sm-midi');if(old)old.onchange=async e=>{const f=[...e.target.files];e.target.value='';await handle(f);const s=Q('#sm-midi-status');if(s)s.textContent='Imported into the Channel Rack. See the import panel at the top of the rack.'};
+const oi=Q('#sm-in');if(oi){oi.accept=AC;oi.onchange=async e=>{const f=[...e.target.files];e.target.value='';await handle(f)}}
+const mo=Q('#sm-midi-open');if(mo){mo.disabled=false;mo.onclick=()=>Q('#im-in').click()}
+/* ---- New Project / Track in every panel ---- */
+function blank(){R.load({chs:[],pats:Array.from({length:8},()=>({})),pi:0,len:16,uid:1,song:[0],rackBpm:100});[['FPC Kick','x...x...x...x...'],['FPC Snare','....x.......x...'],['Hat Closed 1','x.x.x.x.x.x.x.x.']].forEach(([n,s])=>{const c=R.addCh(n,s)});R.render();R.save()}
+function menu(){if(Q('#np-m'))return;document.body.insertAdjacentHTML('beforeend',`<div id="np-m" style="position:fixed;inset:0;z-index:60;background:#000b;display:flex;align-items:flex-end;justify-content:center"><div style="background:var(--p2,#1a1a2e);border-radius:16px 16px 0 0;padding:14px;width:min(520px,100%)"><h3>＋ New</h3><button class="pri" data-n="proj" style="display:block;width:100%;margin:6px 0;padding:12px;text-align:left">🆕 New project (saves this one first)</button><button data-n="ch" style="display:block;width:100%;margin:6px 0;padding:12px;text-align:left">🎛 New channel (search a sound)</button><button data-n="st" style="display:block;width:100%;margin:6px 0;padding:12px;text-align:left">🎙 New empty Studio track</button><button data-n="im" style="display:block;width:100%;margin:6px 0;padding:12px;text-align:left">⬆ Import MIDI / audio</button><button data-n="x" style="display:block;width:100%;margin:6px 0;padding:12px;text-align:left">Close</button></div></div>`)}
+document.addEventListener('click',async e=>{const b=e.target.closest('.np-b'),n=e.target.closest('#np-m [data-n]');if(b)return menu();if(!n)return;const k=n.dataset.n;Q('#np-m').remove();
+ if(k=='proj'){if(!confirm('Save this project and start a new empty one?'))return;try{Q('#esv2').click();await new Promise(r=>setTimeout(r,1500))}catch(x){}try{tracks.length=0;pid=0;const pn=Q('#pn');if(pn)pn.value='New project';window.renderAll&&renderAll()}catch(x){}blank();if(window.ARR){ARR.clips=[];localStorage.setItem('bbp_arr_v1',JSON.stringify(ARR))}RK_after&&RK_after();T('New project started')}
+ else if(k=='ch'){const q=Q('#rk-q');q&&(q.scrollIntoView({behavior:'smooth',block:'center'}),q.focus())}
+ else if(k=='st'){try{init();tracks.push(nt(ctx.createBuffer(1,Math.ceil(ctx.sampleRate*60/bpm*16),ctx.sampleRate),'Track '+(tracks.length+1)));renderAll();save().catch(()=>0);T('Empty track added in the Recording Studio')}catch(x){T('Could not add a track')}}
+ else if(k=='im')Q('#im-in').click()});
+const addNP=()=>QA('#rack > .card').forEach(c=>{if(c.querySelector(':scope > .np-b'))return;c.insertAdjacentHTML('afterbegin','<button class="np-b" style="float:right;width:auto;min-height:0;padding:4px 10px;font-size:12px;margin:0 0 4px 6px">＋ New</button>')});
+addNP();const oa=window.RK_after;window.RK_after=()=>{oa&&oa();addNP()};
+/* ---- links to the other tabs ---- */
+Q('#rk-im').insertAdjacentHTML('afterend',`<div class="card" id="rk-cm" style="border-top:4px solid #38bdf8"><h3>🔗 Rack ⇄ other tabs</h3><div class="row" style="flex-wrap:wrap;gap:6px"><button id="cm-st">→ Send rack to Studio as a track</button><button id="cm-mel">← Melody tab into rack</button><select id="cm-tr"></select><button id="cm-ft">← Studio track into rack</button></div><p class="mut" style="margin:4px 0 0">ENTER also works from any tab: whatever you play or pick there can be looped into the music.</p></div>`);
+Q('#cm-st').onclick=async()=>{init();await ctx.resume();Q('#cr-bn').click();for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,200));if(/Channel Rack/.test(Q('#ebtn').textContent))break}try{await window.BBE.commit();T('Sent to the Recording Studio as a track.')}catch(e){T('Could not send. Press ENTER to add it.')}};
+const fill=()=>{Q('#cm-tr').innerHTML=tracks.length?tracks.map((t,i)=>`<option value="${i}">${t.name}</option>`).join(''):'<option value="">No studio tracks</option>'};Q('#cm-tr').addEventListener('pointerdown',fill);fill();
+Q('#cm-ft').onclick=()=>{fill();const t=tracks[+Q('#cm-tr').value];if(!t)return T('Record or add a track in the Recording Studio first');const id='s'+Date.now().toString(36),nm=String(t.name).slice(0,14);window.SMP[id]={buf:t.buf,orig:t.buf,name:nm};window.SMPput&&SMPput(id);const c=R.addCh('smp:'+id);c.n=nm;c.smp=id;R.render();RK_pick(c.id);T('Studio track added to the rack as a sample channel')};
+Q('#cm-mel').onclick=()=>{const ev=MEL.ev;if(!ev||!ev.length)return T('Make a melody in the Melodies tab first');R.snap();const c=R.chs.find(x=>x.k=='Melody')||R.addCh('Melody'),L=R.len;let mx=0;c.pr={};ev.forEach(e=>{const p=Math.floor(e.s/L);if(p>7)return;mx=Math.max(mx,p);(c.pr[p]=c.pr[p]||[]).push({s:e.s%L,l:Math.max(1,Math.min(e.l,L-e.s%L)),m:e.pi||0,v:.85})});if(window.ARR&&!ARR.clips.length){for(let p=0;p<=mx;p++)ARR.clips.push({id:900+p,t:0,b:p*L,p,mute:0});localStorage.setItem('bbp_arr_v1',JSON.stringify(ARR))}R.save();R.render();RK_pick(c.id);T('Melody placed in the rack Piano Roll')};
+})();
+
+</script>
+<script>
+/* ===== Library: keeps imported MIDI, samples, studio takes and rack presets for later use ===== */
+(()=>{
+const Q=s=>document.querySelector(s),T=m=>{try{toast(m)}catch(e){}},R=window.RACK,I=window.IMP;if(!R||!I||!Q('#rk-cm'))return;
+const db=new Promise(r=>{try{const q=indexedDB.open('bbp_library',1);q.onupgradeneeded=()=>q.result.createObjectStore('f',{keyPath:'id'});q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch(e){r(null)}});
+const tx=async(m,fn)=>{const d=await db;if(!d)return;return new Promise(r=>{const t=d.transaction('f',m),q=fn(t.objectStore('f'));t.oncomplete=()=>r(q&&q.result);t.onerror=()=>r()})};
+const all=async()=>(await tx('readonly',s=>s.getAll()))||[];
+const kind=f=>{const e=(f.name.split('.').pop()||'').toLowerCase();return/^(mid|midi|kar)$/.test(e)?'midi':(/^(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm|mp4|weba)$/.test(e)||(f.type||'').startsWith('audio'))?'audio':''};
+const sz=n=>n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const wavBlob=b=>{const n=b.length,ch=b.numberOfChannels,buf=new ArrayBuffer(44+n*ch*2),d=new DataView(buf),w=(o,s)=>[...s].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));w(0,'RIFF');d.setUint32(4,36+n*ch*2,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,ch,true);d.setUint32(24,b.sampleRate,true);d.setUint32(28,b.sampleRate*ch*2,true);d.setUint16(32,ch*2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,n*ch*2,true);let o=44;const D=[...Array(ch).keys()].map(i=>b.getChannelData(i));for(let i=0;i<n;i++)for(let c=0;c<ch;c++){const v=Math.max(-1,Math.min(1,D[c][i]));d.setInt16(o,v<0?v*32768:v*32767,true);o+=2}return new Blob([buf],{type:'audio/wav'})};
+const LIB=window.LIB={async put(name,type,blob,json){try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}const L=await all(),size=blob?blob.size:json.length,old=L.find(x=>x.name==name&&x.type==type&&x.size==size);const id=old?old.id:'f'+Date.now().toString(36)+Math.floor(Math.random()*999);await tx('readwrite',s=>s.put({id,name,type,size,t:Date.now(),blob,json}));draw();return id},
+ async add(f){const k=kind(f);if(!k)return;await LIB.put(f.name,k,f)}};
+let q='',flt='';
+async function draw(){const h=Q('#lb-l');if(!h)return;const L=(await all()).sort((a,b)=>b.t-a.t),tot=L.reduce((a,x)=>a+x.size,0);let est='';try{const e=await navigator.storage.estimate();est=' · device storage used '+sz(e.usage)+' of '+sz(e.quota)}catch(x){}
+ Q('#lb-s').textContent=L.length+' item'+(L.length==1?'':'s')+' · '+sz(tot)+est;
+ const ic={midi:'🎹',audio:'🔊',rack:'🥁'},F=L.filter(x=>(!flt||x.type==flt)&&(!q||x.name.toLowerCase().includes(q)));
+ h.innerHTML=F.map(x=>`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:4px 0;padding:6px;background:#ffffff0d;border-radius:8px"><span style="flex:1;min-width:120px">${ic[x.type]||'📄'} <b>${x.name.replace(/</g,'&lt;')}</b><br><small class="mut">${x.type} · ${sz(x.size)} · ${new Date(x.t).toLocaleDateString()}</small></span><button data-lo="${x.id}" class="pri" style="width:auto;min-height:0;padding:6px 10px">Open</button><button data-ld="${x.id}" style="width:auto;min-height:0;padding:6px 8px">⬇</button><button data-ls="${x.id}" style="width:auto;min-height:0;padding:6px 8px">📤</button><button data-lr="${x.id}" style="width:auto;min-height:0;padding:6px 8px">✎</button><button data-lx="${x.id}" style="width:auto;min-height:0;padding:6px 8px">🗑</button></div>`).join('')||'<p class="mut">Nothing here yet. Import a MIDI or audio file and it is kept automatically.</p>'}
+Q('#rk-cm').insertAdjacentHTML('afterend',`<div class="card" id="rk-lib" style="border-top:4px solid #14b8a6"><h3>📚 Library: kept for later use</h3><p class="mut">Every MIDI, sample and audio file you import is kept on this device automatically. Open any item again at any time, even after closing the app.</p>
+<div class="row" style="flex-wrap:wrap;gap:6px"><button id="lb-add">＋ Add files</button><button id="lb-rk">💾 Save this rack as preset</button><button id="lb-sm">💾 Save selected sample</button><select id="lb-tr"></select><button id="lb-st">💾 Save Studio track</button></div>
+<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px"><input id="lb-q" type="search" placeholder="🔍 Search library" style="flex:1;min-width:140px"><select id="lb-f"><option value="">All</option><option value="midi">MIDI</option><option value="audio">Audio</option><option value="rack">Rack presets</option></select></div><input type="file" id="lb-in" multiple hidden accept="${Q('#im-in').accept}"><div class="mut" id="lb-s" style="margin:6px 0"></div><div id="lb-l" style="max-height:360px;overflow:auto"></div></div>`);
+Q('#lb-q').oninput=e=>{q=e.target.value.toLowerCase();draw()};Q('#lb-f').onchange=e=>{flt=e.target.value;draw()};
+Q('#lb-add').onclick=()=>Q('#lb-in').click();Q('#lb-in').onchange=async e=>{const f=[...e.target.files];e.target.value='';let n=0;for(const x of f)if(kind(x)){await LIB.add(x);n++}T(n?n+' file'+(n>1?'s':'')+' kept in the library':'Only MIDI and audio files can be kept')};
+Q('#lb-rk').onclick=async()=>{const n=prompt('Name for this rack preset:','Rack '+new Date().toLocaleDateString());if(!n)return;await LIB.put(n,'rack',null,JSON.stringify({rack:R.state?R.state():R.flushSave(),arr:window.ARR||{clips:[]}}));T('Rack preset kept in the library')};
+Q('#lb-sm').onclick=async()=>{const e=document.querySelector('#cr-g .rw.sel'),c=e&&R.chs.find(x=>x.id==+e.dataset.c);if(!c||!c.smp||!SMP[c.smp])return T('Pick a sample channel first');await LIB.put(c.n+'.wav','audio',wavBlob(SMP[c.smp].buf));T('Sample kept in the library')};
+const fillT=()=>{Q('#lb-tr').innerHTML=tracks.length?tracks.map((t,i)=>`<option value="${i}">${t.name}</option>`).join(''):'<option value="">No studio tracks</option>'};Q('#lb-tr').addEventListener('pointerdown',fillT);fillT();
+Q('#lb-st').onclick=async()=>{fillT();const t=tracks[+Q('#lb-tr').value];if(!t)return T('No Studio track to keep');await LIB.put(String(t.name)+'.wav','audio',wavBlob(t.buf));T('Studio track kept in the library')};
+Q('#lb-l').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.lo||b.dataset.ld||b.dataset.ls||b.dataset.lr||b.dataset.lx,it=(await all()).find(x=>x.id==id);if(!it)return;
+ const file=()=>new File([it.blob],it.name,{type:it.blob.type||'application/octet-stream'});
+ if(b.dataset.lo){if(it.type=='rack'){if(!confirm('Replace the current rack with this preset?'))return;const o=JSON.parse(it.json);R.load(o.rack);if(window.ARR&&o.arr){ARR.clips=o.arr.clips||[];ARR.mute=o.arr.mute||{};localStorage.setItem('bbp_arr_v1',JSON.stringify(ARR))}RK_after&&RK_after();T('Rack preset opened')}else await I.handle([file()],1)}
+ else if(b.dataset.ld){const bl=it.blob||new Blob([it.json],{type:'application/json'});await dl(bl,it.type=='rack'?it.name+'.rack.json':it.name)}
+ else if(b.dataset.ls){const bl=it.blob||new Blob([it.json],{type:'application/json'}),f=new File([bl],it.type=='rack'?it.name+'.rack.json':it.name,{type:bl.type||'application/octet-stream'});try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:it.name});return}}catch(x){if(x&&x.name=='AbortError')return}await dl(bl,f.name);T('Sharing is not available here, so the file was saved to your device')}
+ else if(b.dataset.lr){const n=prompt('New name:',it.name);if(n){it.name=n;await tx('readwrite',s=>s.put(it));draw()}}
+ else if(b.dataset.lx){if(confirm('Delete "'+it.name+'" from the library?')){await tx('readwrite',s=>s.delete(id));draw()}}});
+draw();
+})();
+
 </script>
 </body></html>
