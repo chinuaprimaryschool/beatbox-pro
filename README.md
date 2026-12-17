@@ -92,3 +92,10 @@ New sound group **Video Project** in ＋ Add channel and the Piano Roll browser,
 - **🎛 Video Instruments** button (left, above the transport) opens an editable panel: pick any Video Project instrument, change wave, attack, decay, lowpass, filter sweep, volume, detune, voices, FM or choir formants, preview it, play it on a labelled C4-B5 keyboard (drag across keys to glide), then Save or Reset. Edits apply live everywhere. It opens by itself the first time, or with `#video-instruments` at the end of the page address.
 - Both piano rolls now label every key (C4, C#4, D4 …). Dragging across the keys glides between notes. In the DAW Piano Roll, hold **Alt** while dragging a note to move it freely without snapping (or set Snap to Off).
 - New **Wakhama Voice Choir** voices (Ah, Oo, Eh, High, Bass) in the Video Project group.
+
+
+## Save DAW projects to a computer folder
+- In Show Playlist, choose **Choose C: Folder** and select a folder such as `C:\Beatbox Pro`.
+- In DAW Studio, press **Ctrl+S** in Channel Rack, Piano Roll or Playlist Arrangement to save the project JSON into that folder.
+- The **Save Project to Folder** button in Show Playlist also saves manually.
+- Folder access uses the browser folder permission. This feature requires a supported desktop browser (Chrome or Edge) on HTTPS; Android browsers generally do not expose direct C: drive access.
